@@ -13,6 +13,17 @@ minor versions; breaking changes are called out under **Changed** and
 
 ## [Unreleased]
 
+### Fixed
+- **A task lock made by one user could not be opened by another.** The
+  per-task `.lock` was created with the caller's umask, usually 0644, so when
+  two users in one group share a task root (an agent and an unattended
+  scheduler, say) the second got a `PermissionError` traceback. The lock is now
+  created 0660 whatever the umask, and its owner corrects an older one the next
+  time it takes the lock.
+- **A lock that cannot be opened is reported, not a traceback.** `task`
+  commands print `cannot open lock <path>: <reason>; owner <name>, mode
+  <octal>` and exit 2.
+
 ---
 
 ## [0.17.3] — 2026-11-25

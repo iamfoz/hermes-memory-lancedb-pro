@@ -31,9 +31,10 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -291,6 +292,23 @@ def load_state(task_id: str, root: Path | None = None) -> dict[str, Any]:
 LOCK_FILENAME = ".lock"
 
 
+def _lock_owner_name(uid: int) -> str:
+    """Owner name for a uid; the uid itself when no name maps (01 §7)."""
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except (KeyError, ImportError):
+        return str(uid)
+
+
+class TaskLockError(OSError):
+    """A per-task ``.lock`` cannot be opened (01 §7: a configuration error).
+
+    Subclasses ``OSError`` so a caller that does not catch it still fails
+    cleanly (never exit 5, never a traceback); the message carries the path,
+    the owner's name and the mode, as the contract requires.
+    """
+
+
 @contextmanager
 def task_lock(
     task_id: str,
@@ -312,6 +330,11 @@ def task_lock(
     holding it. Raises ``FileNotFoundError`` when the task directory does not
     exist, unless *create* is true, so locking never creates a ledger. With
     ``blocking=False`` raises ``BlockingIOError`` when another holder has it.
+
+    The ``.lock`` is created mode 0660 whatever the umask (01 §7); a lock the
+    caller owns at another mode is corrected, and a failed correction is never
+    an error. A lock that cannot be opened raises ``TaskLockError`` (an
+    ``OSError``) naming the path, owner and mode.
     """
     _validate_task_id(task_id)
     task_dir = _task_dir(task_id, root)
@@ -319,8 +342,26 @@ def task_lock(
         task_dir.mkdir(parents=True, exist_ok=True)
     elif not task_dir.is_dir():
         raise FileNotFoundError(f"Task {task_id!r} not found at {task_dir}")
-    fd = os.open(task_dir / LOCK_FILENAME, os.O_RDWR | os.O_CREAT, 0o644)
+    lock_path = task_dir / LOCK_FILENAME
     try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o660)
+    except OSError as exc:
+        owner, octal = "?", "?"
+        try:
+            st = os.stat(lock_path)
+            owner = _lock_owner_name(st.st_uid)
+            octal = format(st.st_mode & 0o777, "04o")
+        except OSError:
+            pass
+        raise TaskLockError(
+            f"cannot open lock {lock_path}: {exc.strerror or exc}; "
+            f"owner {owner}, mode {octal}") from exc
+    try:
+        # The owner corrects an older mode; a failure here is never an error.
+        with suppress(OSError):
+            st = os.fstat(fd)
+            if st.st_uid == os.getuid() and (st.st_mode & 0o777) != 0o660:
+                os.fchmod(fd, 0o660)
         if fcntl is not None:
             fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         yield

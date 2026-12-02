@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import os
+import stat
 import threading
 import time
 
@@ -167,3 +169,66 @@ def test_concurrent_processes_lose_nothing(tmp_path):
         p.join(timeout=120)
         assert p.exitcode == 0
     assert _tl.load_state("t", root=tmp_path)["current_iteration"] == 100
+
+
+def _mode(path) -> int:
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+@pytest.mark.parametrize("umask", [0o022, 0o077])
+def test_lock_is_group_writable_whatever_the_umask(tmp_path, umask):
+    """Two users in one group share a task root: each must open the other's lock."""
+    old = os.umask(umask)
+    try:
+        _tl.create_task("t1", "objective", root=tmp_path)
+    finally:
+        os.umask(old)
+    assert _mode(tmp_path / "t1" / _tl.LOCK_FILENAME) == 0o660
+
+
+def test_owner_corrects_an_older_lock_mode(tmp_path):
+    _tl.create_task("t1", "objective", root=tmp_path)
+    lock = tmp_path / "t1" / _tl.LOCK_FILENAME
+    os.chmod(lock, 0o644)
+    with _tl.task_lock("t1", root=tmp_path):
+        pass
+    assert _mode(lock) == 0o660
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can open any file")
+def test_unopenable_lock_names_path_owner_and_mode(tmp_path):
+    import pwd
+
+    _tl.create_task("t1", "objective", root=tmp_path)
+    lock = tmp_path / "t1" / _tl.LOCK_FILENAME
+    os.chmod(lock, 0o000)
+    try:
+        with pytest.raises(_tl.TaskLockError) as info, _tl.task_lock("t1", root=tmp_path):
+            pass
+    finally:
+        os.chmod(lock, 0o660)
+    message = str(info.value)
+    assert message.startswith(f"cannot open lock {lock}: ")
+    assert f"owner {pwd.getpwuid(os.getuid()).pw_name}, mode 0000" in message
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can open any file")
+def test_cli_reports_an_unopenable_lock_without_a_traceback(tmp_path, capsys, monkeypatch):
+    import sys
+
+    from hermes_memory_lancedb_pro import _cli
+
+    _tl.create_task("t1", "objective", root=tmp_path)
+    lock = tmp_path / "t1" / _tl.LOCK_FILENAME
+    os.chmod(lock, 0o000)
+    try:
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["hermes-memory-lancedb-pro", "task", "advance", "t1", "--task-root", str(tmp_path)],
+        )
+        rc = _cli.main()
+    finally:
+        os.chmod(lock, 0o660)
+    assert rc == 2
+    assert "cannot open lock" in capsys.readouterr().err

@@ -2546,7 +2546,9 @@ def _cmd_task_dispatch(args: argparse.Namespace) -> int:
     except (FileExistsError, _tl.TaskStateError) as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_REFUSED
-    except ValueError as e:  # e.g. an invalid task id
+    except (ValueError, _tl.TaskLockError) as e:
+        # An invalid task id, or a lock this user cannot open (the message
+        # names its path, owner and mode). Both are for the caller to put right.
         print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
 
