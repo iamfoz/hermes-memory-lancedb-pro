@@ -13,6 +13,10 @@ minor versions; breaking changes are called out under **Changed** and
 
 ## [Unreleased]
 
+---
+
+## [0.17.4] — 2026-12-02
+
 ### Fixed
 - **A task lock made by one user could not be opened by another.** The
   per-task `.lock` was created with the caller's umask, usually 0644, so when
@@ -1290,7 +1294,8 @@ minor versions; breaking changes are called out under **Changed** and
 
 ---
 
-[Unreleased]: https://github.com/iamfoz/hermes-memory-lancedb-pro/compare/v0.17.3...HEAD
+[Unreleased]: https://github.com/iamfoz/hermes-memory-lancedb-pro/compare/v0.17.4...HEAD
+[0.17.4]: https://github.com/iamfoz/hermes-memory-lancedb-pro/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/iamfoz/hermes-memory-lancedb-pro/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/iamfoz/hermes-memory-lancedb-pro/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/iamfoz/hermes-memory-lancedb-pro/compare/v0.17.0...v0.17.1
